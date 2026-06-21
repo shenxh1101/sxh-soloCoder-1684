@@ -38,6 +38,12 @@ export const isInCurrentMonth = (dateStr: string): boolean => {
   return isWithinInterval(date, { start, end });
 };
 
+export const isInMonth = (dateStr: string, monthDate: Date): boolean => {
+  const { start, end } = getMonthRange(monthDate);
+  const date = parseISO(dateStr);
+  return isWithinInterval(date, { start, end });
+};
+
 export const getMaintenanceTypeColor = (type: string): string => {
   switch (type) {
     case "常规保养":

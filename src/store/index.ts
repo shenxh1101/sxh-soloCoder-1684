@@ -14,7 +14,7 @@ import {
   mockMaintenanceRecords,
   mockMaintenanceSettings,
 } from "@/data/mockData";
-import { generateId, isInCurrentMonth } from "@/utils";
+import { generateId, isInCurrentMonth, isInMonth } from "@/utils";
 
 interface StoreState {
   vehicles: Vehicle[];
@@ -27,24 +27,25 @@ interface StoreState {
   deleteVehicle: (id: string) => void;
   getVehicle: (id: string) => Vehicle | undefined;
 
-  addFuelRecord: (data: Omit<FuelRecord, "id" | "fuelConsumption" | "createdAt">) => void;
+  addFuelRecord: (data: Omit<FuelRecord, "id" | "fuelConsumption" | "createdAt">) => { success: boolean; error?: string };
   deleteFuelRecord: (id: string) => void;
   getVehicleFuelRecords: (vehicleId: string) => FuelRecord[];
 
-  addMaintenanceRecord: (data: Omit<MaintenanceRecord, "id" | "createdAt">) => void;
+  addMaintenanceRecord: (data: Omit<MaintenanceRecord, "id" | "createdAt">) => { success: boolean; error?: string };
   deleteMaintenanceRecord: (id: string) => void;
   getVehicleMaintenanceRecords: (vehicleId: string) => MaintenanceRecord[];
 
   updateMaintenanceSetting: (vehicleId: string, data: Partial<MaintenanceSetting>) => void;
   getMaintenanceAlerts: () => MaintenanceAlert[];
 
-  getMonthlyStats: () => {
+  getMonthlyStats: (monthDate?: Date) => {
     totalFuelCost: number;
     totalMaintenanceCost: number;
     totalCost: number;
     fuelCostByVehicle: Record<string, number>;
     maintenanceCostByVehicle: Record<string, number>;
     fuelConsumptionByVehicle: Record<string, number | null>;
+    hasData: boolean;
   };
 
   resetData: () => void;
@@ -58,28 +59,26 @@ export const useStore = create<StoreState>()(
       maintenanceRecords: mockMaintenanceRecords,
       maintenanceSettings: mockMaintenanceSettings,
 
-      addVehicle: (data) =>
+      addVehicle: (data) => {
+        const vehicleId = generateId();
+        const newVehicle: Vehicle = {
+          ...data,
+          currentMileage: data.initialMileage,
+          id: vehicleId,
+          createdAt: new Date().toISOString(),
+        };
+        const newSetting: MaintenanceSetting = {
+          id: generateId(),
+          vehicleId: vehicleId,
+          intervalKm: 5000,
+          lastMaintenanceKm: data.initialMileage,
+          enabled: true,
+        };
         set((state) => ({
-          vehicles: [
-            ...state.vehicles,
-            {
-              ...data,
-              currentMileage: data.initialMileage,
-              id: generateId(),
-              createdAt: new Date().toISOString(),
-            },
-          ],
-          maintenanceSettings: [
-            ...state.maintenanceSettings,
-            {
-              id: generateId(),
-              vehicleId: "",
-              intervalKm: 5000,
-              lastMaintenanceKm: data.initialMileage,
-              enabled: true,
-            },
-          ],
-        })),
+          vehicles: [...state.vehicles, newVehicle],
+          maintenanceSettings: [...state.maintenanceSettings, newSetting],
+        }));
+      },
 
       updateVehicle: (id, data) =>
         set((state) => ({
@@ -104,6 +103,19 @@ export const useStore = create<StoreState>()(
 
       addFuelRecord: (data) => {
         const state = get();
+        const vehicle = state.vehicles.find((v) => v.id === data.vehicleId);
+
+        if (!vehicle) {
+          return { success: false, error: "车辆不存在" };
+        }
+
+        if (data.mileage < vehicle.currentMileage) {
+          return {
+            success: false,
+            error: `里程数不能低于车辆当前里程 ${vehicle.currentMileage.toLocaleString()} km`,
+          };
+        }
+
         const vehicleRecords = state.fuelRecords
           .filter((r) => r.vehicleId === data.vehicleId)
           .sort(
@@ -111,8 +123,44 @@ export const useStore = create<StoreState>()(
               new Date(a.date).getTime() - new Date(b.date).getTime()
           );
         const lastRecord = vehicleRecords[vehicleRecords.length - 1];
-        let fuelConsumption: number | null = null;
 
+        if (lastRecord && data.mileage <= lastRecord.mileage) {
+          return {
+            success: false,
+            error: `里程数必须大于上次加油记录的 ${lastRecord.mileage.toLocaleString()} km`,
+          };
+        }
+
+        if (data.liters <= 0) {
+          return { success: false, error: "加油量必须大于0" };
+        }
+
+        if (data.amount <= 0) {
+          return { success: false, error: "金额必须大于0" };
+        }
+
+        const pricePerLiter = data.amount / data.liters;
+        if (pricePerLiter < 5 || pricePerLiter > 15) {
+          return {
+            success: false,
+            error: `油价异常 (¥${pricePerLiter.toFixed(2)}/L)，请检查加油量和金额`,
+          };
+        }
+
+        if (lastRecord) {
+          const distance = data.mileage - lastRecord.mileage;
+          const expectedLiters = (distance / 100) * 30;
+          if (data.liters > expectedLiters * 2) {
+            return {
+              success: false,
+              error: `加油量异常，行驶 ${distance} km 最多预计 ${expectedLiters.toFixed(
+                0
+              )} L，请检查数据`,
+            };
+          }
+        }
+
+        let fuelConsumption: number | null = null;
         if (lastRecord) {
           const distance = data.mileage - lastRecord.mileage;
           if (distance > 0) {
@@ -139,6 +187,8 @@ export const useStore = create<StoreState>()(
               : v
           ),
         }));
+
+        return { success: true };
       },
 
       deleteFuelRecord: (id) =>
@@ -155,6 +205,54 @@ export const useStore = create<StoreState>()(
           ),
 
       addMaintenanceRecord: (data) => {
+        const state = get();
+        const vehicle = state.vehicles.find((v) => v.id === data.vehicleId);
+
+        if (!vehicle) {
+          return { success: false, error: "车辆不存在" };
+        }
+
+        if (data.mileage < vehicle.currentMileage) {
+          return {
+            success: false,
+            error: `里程数不能低于车辆当前里程 ${vehicle.currentMileage.toLocaleString()} km`,
+          };
+        }
+
+        const vehicleRecords = state.maintenanceRecords
+          .filter((r) => r.vehicleId === data.vehicleId)
+          .sort(
+            (a, b) =>
+              new Date(a.date).getTime() - new Date(b.date).getTime()
+          );
+        const lastRecord = vehicleRecords[vehicleRecords.length - 1];
+
+        if (lastRecord && data.mileage < lastRecord.mileage) {
+          return {
+            success: false,
+            error: `里程数不能低于上次维修记录的 ${lastRecord.mileage.toLocaleString()} km`,
+          };
+        }
+
+        if (data.cost < 0) {
+          return { success: false, error: "维修费用不能为负数" };
+        }
+
+        if (data.type === "常规保养") {
+          const setting = state.maintenanceSettings.find(
+            (s) => s.vehicleId === data.vehicleId
+          );
+          if (setting) {
+            const distanceSinceLast = data.mileage - setting.lastMaintenanceKm;
+            if (distanceSinceLast < 0) {
+              return {
+                success: false,
+                error: `保养里程异常，上次保养里程为 ${setting.lastMaintenanceKm.toLocaleString()} km`,
+              };
+            }
+          }
+        }
+
         const newRecord: MaintenanceRecord = {
           ...data,
           id: generateId(),
@@ -184,6 +282,8 @@ export const useStore = create<StoreState>()(
             ),
           };
         });
+
+        return { success: true };
       },
 
       deleteMaintenanceRecord: (id) =>
@@ -260,14 +360,18 @@ export const useStore = create<StoreState>()(
         return alerts.sort((a, b) => a.remainingKm - b.remainingKm);
       },
 
-      getMonthlyStats: () => {
+      getMonthlyStats: (monthDate?: Date) => {
         const state = get();
-        const monthlyFuel = state.fuelRecords.filter((r) =>
-          isInCurrentMonth(r.date)
-        );
+        const targetDate = monthDate || new Date();
+        const filterFn = (dateStr: string) =>
+          monthDate ? isInMonth(dateStr, monthDate) : isInCurrentMonth(dateStr);
+
+        const monthlyFuel = state.fuelRecords.filter((r) => filterFn(r.date));
         const monthlyMaintenance = state.maintenanceRecords.filter((r) =>
-          isInCurrentMonth(r.date)
+          filterFn(r.date)
         );
+
+        const hasData = monthlyFuel.length > 0 || monthlyMaintenance.length > 0;
 
         const totalFuelCost = monthlyFuel.reduce((sum, r) => sum + r.amount, 0);
         const totalMaintenanceCost = monthlyMaintenance.reduce(
@@ -290,7 +394,7 @@ export const useStore = create<StoreState>()(
         const fuelConsumptionByVehicle: Record<string, number | null> = {};
         state.vehicles.forEach((v) => {
           const records = state.fuelRecords
-            .filter((r) => r.vehicleId === v.id && isInCurrentMonth(r.date))
+            .filter((r) => r.vehicleId === v.id && filterFn(r.date))
             .sort(
               (a, b) =>
                 new Date(a.date).getTime() - new Date(b.date).getTime()
@@ -318,6 +422,7 @@ export const useStore = create<StoreState>()(
           fuelCostByVehicle,
           maintenanceCostByVehicle,
           fuelConsumptionByVehicle,
+          hasData,
         };
       },
 

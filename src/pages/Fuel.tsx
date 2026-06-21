@@ -29,6 +29,7 @@ export default function Fuel() {
 
   const [showModal, setShowModal] = useState(false);
   const [filterVehicle, setFilterVehicle] = useState("all");
+  const [formError, setFormError] = useState("");
   const [formData, setFormData] = useState({
     vehicleId: "",
     date: format(new Date(), "yyyy-MM-dd"),
@@ -37,6 +38,16 @@ export default function Fuel() {
     mileage: 0,
     notes: "",
   });
+
+  const selectedVehicle = vehicles.find((v) => v.id === formData.vehicleId);
+  const lastFuelRecord = formData.vehicleId
+    ? fuelRecords
+        .filter((r) => r.vehicleId === formData.vehicleId)
+        .sort(
+          (a, b) =>
+            new Date(b.date).getTime() - new Date(a.date).getTime()
+        )[0]
+    : null;
 
   const filteredRecords = useMemo(() => {
     let records = [...fuelRecords];
@@ -71,8 +82,10 @@ export default function Fuel() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
     if (!formData.vehicleId) return;
-    addFuelRecord({
+
+    const result = addFuelRecord({
       vehicleId: formData.vehicleId,
       date: new Date(formData.date).toISOString(),
       liters: Number(formData.liters),
@@ -80,15 +93,20 @@ export default function Fuel() {
       mileage: Number(formData.mileage),
       notes: formData.notes || undefined,
     });
-    setShowModal(false);
-    setFormData({
-      vehicleId: "",
-      date: format(new Date(), "yyyy-MM-dd"),
-      liters: 0,
-      amount: 0,
-      mileage: 0,
-      notes: "",
-    });
+
+    if (result.success) {
+      setShowModal(false);
+      setFormData({
+        vehicleId: "",
+        date: format(new Date(), "yyyy-MM-dd"),
+        liters: 0,
+        amount: 0,
+        mileage: 0,
+        notes: "",
+      });
+    } else {
+      setFormError(result.error || "保存失败，请检查数据");
+    }
   };
 
   const colors = [
@@ -317,10 +335,43 @@ export default function Fuel() {
 
       <Modal
         open={showModal}
-        onClose={() => setShowModal(false)}
+        onClose={() => {
+          setShowModal(false);
+          setFormError("");
+        }}
         title="录入加油记录"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
+          {formError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+              {formError}
+            </div>
+          )}
+
+          {selectedVehicle && (
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
+              <p className="text-sm text-blue-800 font-medium">
+                {selectedVehicle.plateNumber} - {selectedVehicle.driverName}
+              </p>
+              <div className="flex gap-4 mt-1 text-xs text-blue-600">
+                <span>
+                  当前里程：
+                  <span className="font-mono font-semibold">
+                    {selectedVehicle.currentMileage.toLocaleString()} km
+                  </span>
+                </span>
+                {lastFuelRecord && (
+                  <span>
+                    上次加油：
+                    <span className="font-mono font-semibold">
+                      {lastFuelRecord.mileage.toLocaleString()} km
+                    </span>
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="label">选择车辆 *</label>
@@ -397,7 +448,13 @@ export default function Fuel() {
               type="number"
               required
               min="0"
-              className="input font-mono"
+              className={cn(
+                "input font-mono",
+                selectedVehicle &&
+                  formData.mileage > 0 &&
+                  formData.mileage < selectedVehicle.currentMileage &&
+                  "border-red-400 focus:border-red-500 focus:ring-red-200"
+              )}
               placeholder="0"
               value={formData.mileage || ""}
               onChange={(e) =>
@@ -407,8 +464,21 @@ export default function Fuel() {
                 })
               }
             />
-            <p className="text-xs text-slate-400 mt-1">
-              系统将根据上一次记录自动计算百公里油耗
+            <p
+              className={cn(
+                "text-xs mt-1",
+                selectedVehicle &&
+                  formData.mileage > 0 &&
+                  formData.mileage < selectedVehicle.currentMileage
+                  ? "text-red-600"
+                  : "text-slate-400"
+              )}
+            >
+              {selectedVehicle &&
+              formData.mileage > 0 &&
+              formData.mileage < selectedVehicle.currentMileage
+                ? `⚠️ 里程数必须大于车辆当前里程 ${selectedVehicle.currentMileage.toLocaleString()} km`
+                : "系统将根据上一次记录自动计算百公里油耗"}
             </p>
           </div>
           <div>

@@ -23,12 +23,14 @@ const maintenanceTypes: MaintenanceType[] = [
 export default function Maintenance() {
   const vehicles = useStore((s) => s.vehicles);
   const records = useStore((s) => s.maintenanceRecords);
+  const maintenanceSettings = useStore((s) => s.maintenanceSettings);
   const addRecord = useStore((s) => s.addMaintenanceRecord);
   const deleteRecord = useStore((s) => s.deleteMaintenanceRecord);
 
   const [showModal, setShowModal] = useState(false);
   const [filterVehicle, setFilterVehicle] = useState("all");
   const [filterType, setFilterType] = useState("all");
+  const [formError, setFormError] = useState("");
   const [formData, setFormData] = useState({
     vehicleId: "",
     date: format(new Date(), "yyyy-MM-dd"),
@@ -39,6 +41,19 @@ export default function Maintenance() {
     mileage: 0,
     notes: "",
   });
+
+  const selectedVehicle = vehicles.find((v) => v.id === formData.vehicleId);
+  const selectedSetting = formData.vehicleId
+    ? maintenanceSettings.find((s) => s.vehicleId === formData.vehicleId)
+    : null;
+  const lastMaintRecord = formData.vehicleId
+    ? records
+        .filter((r) => r.vehicleId === formData.vehicleId)
+        .sort(
+          (a, b) =>
+            new Date(b.date).getTime() - new Date(a.date).getTime()
+        )[0]
+    : null;
 
   const filteredRecords = useMemo(() => {
     let list = [...records];
@@ -64,8 +79,10 @@ export default function Maintenance() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
     if (!formData.vehicleId) return;
-    addRecord({
+
+    const result = addRecord({
       vehicleId: formData.vehicleId,
       date: new Date(formData.date).toISOString(),
       type: formData.type,
@@ -75,17 +92,22 @@ export default function Maintenance() {
       mileage: Number(formData.mileage),
       notes: formData.notes || undefined,
     });
-    setShowModal(false);
-    setFormData({
-      vehicleId: "",
-      date: format(new Date(), "yyyy-MM-dd"),
-      type: "常规保养",
-      description: "",
-      workshop: "",
-      cost: 0,
-      mileage: 0,
-      notes: "",
-    });
+
+    if (result.success) {
+      setShowModal(false);
+      setFormData({
+        vehicleId: "",
+        date: format(new Date(), "yyyy-MM-dd"),
+        type: "常规保养",
+        description: "",
+        workshop: "",
+        cost: 0,
+        mileage: 0,
+        notes: "",
+      });
+    } else {
+      setFormError(result.error || "保存失败，请检查数据");
+    }
   };
 
   return (
@@ -309,11 +331,52 @@ export default function Maintenance() {
 
       <Modal
         open={showModal}
-        onClose={() => setShowModal(false)}
+        onClose={() => {
+          setShowModal(false);
+          setFormError("");
+        }}
         title="提交维修记录"
         size="lg"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
+          {formError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+              {formError}
+            </div>
+          )}
+
+          {selectedVehicle && (
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
+              <p className="text-sm text-blue-800 font-medium">
+                {selectedVehicle.plateNumber} - {selectedVehicle.driverName}
+              </p>
+              <div className="flex flex-wrap gap-4 mt-1 text-xs text-blue-600">
+                <span>
+                  当前里程：
+                  <span className="font-mono font-semibold">
+                    {selectedVehicle.currentMileage.toLocaleString()} km
+                  </span>
+                </span>
+                {lastMaintRecord && (
+                  <span>
+                    上次维修：
+                    <span className="font-mono font-semibold">
+                      {lastMaintRecord.mileage.toLocaleString()} km
+                    </span>
+                  </span>
+                )}
+                {selectedSetting && formData.type === "常规保养" && (
+                  <span>
+                    上次保养：
+                    <span className="font-mono font-semibold">
+                      {selectedSetting.lastMaintenanceKm.toLocaleString()} km
+                    </span>
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="label">选择车辆 *</label>
@@ -414,7 +477,13 @@ export default function Maintenance() {
                 type="number"
                 required
                 min="0"
-                className="input font-mono"
+                className={cn(
+                  "input font-mono",
+                  selectedVehicle &&
+                    formData.mileage > 0 &&
+                    formData.mileage < selectedVehicle.currentMileage &&
+                    "border-red-400 focus:border-red-500 focus:ring-red-200"
+                )}
                 placeholder="0"
                 value={formData.mileage || ""}
                 onChange={(e) =>
@@ -424,6 +493,24 @@ export default function Maintenance() {
                   })
                 }
               />
+              <p
+                className={cn(
+                  "text-xs mt-1",
+                  selectedVehicle &&
+                    formData.mileage > 0 &&
+                    formData.mileage < selectedVehicle.currentMileage
+                    ? "text-red-600"
+                    : "text-slate-400"
+                )}
+              >
+                {selectedVehicle &&
+                formData.mileage > 0 &&
+                formData.mileage < selectedVehicle.currentMileage
+                  ? `⚠️ 里程数必须大于车辆当前里程 ${selectedVehicle.currentMileage.toLocaleString()} km`
+                  : formData.type === "常规保养" && selectedSetting
+                  ? `提交后将自动更新上次保养里程为 ${formData.mileage.toLocaleString() || "0"} km`
+                  : "请输入维修完成时的里程数"}
+              </p>
             </div>
           </div>
           <div>
